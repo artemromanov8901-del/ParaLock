@@ -3,9 +3,7 @@ name: Build ParaLock APK
 on:
   workflow_dispatch:
   push:
-    paths:
-      - '**.zip'
-      - '.github/workflows/build-apk.yml'
+    branches: [main]
 
 jobs:
   build:
@@ -21,25 +19,23 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - - name: Install Android SDK packages
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Find Android SDK
         run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
           yes | sdkmanager --licenses
-          sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
       - name: Extract project
         run: |
-          mkdir -p project
-          ZIP=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "ZIP project not found"
-            exit 1
-          fi
-          unzip -q "$ZIP" -d project
-          ROOT=$(find project -name build.gradle -o -name build.gradle.kts | head -n 1)
-          if [ -z "$ROOT" ]; then
-            echo "Gradle project not found"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname "$ROOT")" >> "$GITHUB_ENV"
+          mkdir project
+          unzip -q *.zip -d project
+          DIR=$(dirname "$(find project -name settings.gradle -o -name settings.gradle.kts | head -1)")
+          echo "PROJECT_DIR=$DIR" >> $GITHUB_ENV
 
       - name: Build APK
         run: |
@@ -50,4 +46,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ParaLock-APK
-          path: project/**/*.apk
+          path: project/**/build/outputs/apk/debug/*.apk
