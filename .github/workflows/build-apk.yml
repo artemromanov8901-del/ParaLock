@@ -1,5 +1,5 @@
 
-name: Build ParaLock APK
+name: Build SchoolWidget APK
 
 on:
   workflow_dispatch:
@@ -28,116 +28,62 @@ jobs:
 
       - name: Setup Android SDK
         run: |
-          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -f "$SDK" ]; then
-            SDK=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
-          fi
+          SDK=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
           yes | "$SDK" --sdk_root="$ANDROID_HOME" --licenses
-          "$SDK" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDK" --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Extract project
         run: |
           mkdir -p project
-          ZIP=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
-          test -n "$ZIP"
+          ZIP=""
+
+          for candidate in ./*.zip; do
+            [ -f "$candidate" ] || continue
+            if unzip -Z1 "$candidate" | grep -qE 'app/src/main/java/.*/MainActivity.kt$'; then
+              ZIP="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$ZIP" ]; then
+            echo "SchoolWidget ZIP not found"
+            exit 1
+          fi
+
           unzip -q "$ZIP" -d project
-          SETTINGS=$(find project \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
-          test -n "$SETTINGS"
-          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
 
-      - name: Fix Android configuration
+          SETTINGS=$(find project -type f \( \
+            -name settings.gradle.kts -o \
+            -name settings.gradle \
+          \) | head -n 1)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project: $PROJECT_DIR"
+
+      - name: Check project
         run: |
-          python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          root = Path(os.environ["PROJECT_DIR"])
-          app = root / "app"
-          main = app / "src/main/java/ru/paralock/schedule/MainActivity.kt"
-          gradle = app / "build.gradle"
-
-          if not main.exists():
-              raise SystemExit(f"MainActivity not found: {main}")
-
-          code = main.read_text()
-          code, count = re.subn(
-              r'(class\s+MainActivity\s*:\s*)[A-Za-z0-9_.]+(?:\s*\([^)]*\))?',
-              r'\1androidx.activity.ComponentActivity()',
-              code,
-              count=1
-          )
-          if count != 1:
-              raise SystemExit("Could not update MainActivity superclass")
-          main.write_text(code)
-
-          if not gradle.exists():
-              raise SystemExit(f"Gradle file not found: {gradle}")
-
-          g = gradle.read_text()
-
-          if "androidx.activity:activity-ktx" not in g:
-              if "dependencies {" not in g:
-                  raise SystemExit("Dependencies block not found")
-              g = g.replace(
-                  "dependencies {",
-                  "dependencies {\n    implementation 'androidx.activity:activity-ktx:1.9.3'",
-                  1
-              )
-
-          java_options = """
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          """
-
-          if "compileOptions" not in g:
-              if "android {" not in g:
-                  raise SystemExit("Android block not found")
-              g = g.replace("android {", "android {\n" + java_options, 1)
-          else:
-              g = re.sub(
-                  r'compileOptions\s*\{.*?\}',
-                  java_options.strip(),
-                  g,
-                  count=1,
-                  flags=re.S
-              )
-
-          kotlin_options = """
-              kotlinOptions {
-                  jvmTarget = '17'
-              }
-          """
-
-          if "kotlinOptions" not in g:
-              match = re.search(r'android\s*\{', g)
-              if not match:
-                  raise SystemExit("Android block not found for Kotlin target")
-              pos = match.end()
-              g = g[:pos] + "\n" + kotlin_options + g[pos:]
-          else:
-              g = re.sub(
-                  r'kotlinOptions\s*\{.*?\}',
-                  kotlin_options.strip(),
-                  g,
-                  count=1,
-                  flags=re.S
-              )
-
-          gradle.write_text(g)
-          print("Java and Kotlin targets set to 17")
-          PY
+          test -f "$PROJECT_DIR/app/src/main/java/com/schoolwidget/MainActivity.kt"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+          echo "SchoolWidget structure OK"
 
       - name: Build APK
         run: |
           cd "$PROJECT_DIR"
-          gradle assembleDebug
+          gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ParaLock-APK
-          path: project/**/build/outputs/apk/debug/*.apk
+          name: SchoolWidget-debug-apk
+          path: project/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
